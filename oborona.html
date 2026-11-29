@@ -48,6 +48,99 @@
 <script type="module">
 import * as THREE from 'three';
 
+// ---------- звук (WebAudio, синтез — без внешних файлов) ----------
+let actx = null, masterGain = null, noiseBuf = null;
+const SND = { shot:0.5, boom:0.7, build:0.5, click:0.35, laser:0.12 }; // уровни громкости
+function initAudio(){
+  if(actx){ if(actx.state === 'suspended') actx.resume(); return; }
+  try{
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = actx.createGain();
+    masterGain.gain.value = 0.6;
+    const comp = actx.createDynamicsCompressor();
+    masterGain.connect(comp); comp.connect(actx.destination);
+    const len = actx.sampleRate | 0; // 1 секунда шума
+    noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
+    const ch = noiseBuf.getChannelData(0);
+    for(let i=0;i<len;i++) ch[i] = Math.random()*2-1;
+  }catch(e){ actx = null; }
+}
+function sVolume(){ return muted ? 0 : 1; }
+function envGain(t0, peak, attack, decay){
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(Math.max(peak,0.0001), t0+attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0+attack+decay);
+  g.connect(masterGain);
+  return g;
+}
+function playNoise(t0, dur, filterType, freqStart, freqEnd, q, peak){
+  const src = actx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = actx.createBiquadFilter(); f.type = filterType; f.Q.value = q||1;
+  f.frequency.setValueAtTime(freqStart, t0);
+  f.frequency.exponentialRampToValueAtTime(Math.max(freqEnd,10), t0+dur);
+  src.connect(f); f.connect(envGain(t0, peak, 0.004, dur));
+  src.start(t0); src.stop(t0+dur+0.05);
+}
+function tone(type, f0, f1, t0, dur, peak){
+  const o = actx.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(f0, t0);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1,1), t0+dur);
+  o.connect(envGain(t0, peak, 0.006, dur));
+  o.start(t0); o.stop(t0+dur+0.05);
+}
+// быстрая проверка частоты повторов, чтобы не смешать звуки в «кашу»
+const lastSfx = {};
+function ok(name, minGap){
+  const now = performance.now();
+  if(lastSfx[name] && now - lastSfx[name] < minGap) return false;
+  lastSfx[name] = now; return true;
+}
+function sfxShot(kind){ // 'cannon' | 'missile'
+  if(!actx || !ok('shot', 55)) return;
+  const t = actx.currentTime, v = sVolume();
+  if(kind === 'missile'){
+    tone('triangle', 900, 180, t, 0.35, 0.35*v);
+    playNoise(t, 0.3, 'bandpass', 1200, 400, 1.2, 0.3*v);
+  } else {
+    tone('square', 220, 55, t, 0.1, 0.4*v);
+    playNoise(t, 0.12, 'lowpass', 2200, 300, 1, 0.55*v);
+  }
+}
+function sfxBoom(size){ // size ~ 2..4
+  if(!actx || !ok('boom', 70)) return;
+  const t = actx.currentTime, v = sVolume();
+  const s = Math.min(Math.max((size||2.5)/3.5, 0.5), 1.2);
+  tone('sine', 110*s, 28, t, 0.5, 0.7*v*s);          // низкочастотный гул
+  playNoise(t, 0.45*s, 'lowpass', 1800, 120, 1, 0.6*v*s); // треск взрыва
+  playNoise(t, 0.12, 'highpass', 3000, 1500, 0.7, 0.35*v); // щелчок детонации
+}
+function sfxBuild(){
+  if(!actx || !ok('build', 60)) return;
+  const t = actx.currentTime, v = sVolume();
+  playNoise(t, 0.16, 'lowpass', 900, 200, 1, 0.5*v);        // глухой удар «в землю»
+  tone('triangle', 330, 520, t+0.06, 0.12, 0.28*v);         // подтверждающий «дзынь»
+}
+function sfxDemolish(){
+  if(!actx || !ok('demolish', 60)) return;
+  const t = actx.currentTime, v = sVolume();
+  playNoise(t, 0.3, 'lowpass', 1400, 150, 1, 0.5*v);
+  tone('sawtooth', 180, 45, t, 0.25, 0.25*v);
+}
+function sfxClick(){
+  if(!actx) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('square', 1400, 1100, t, 0.045, 0.18*v);
+}
+function sfxLaser(){ // вызывается каждый кадр, пока луч активен — ограничиваем частоту
+  if(!actx || !ok('laser', 130)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('sawtooth', 1600 + Math.random()*300, 900, t, 0.1, 0.08*v);
+}
+addEventListener('pointerdown', initAudio, {once:false});
+addEventListener('keydown', initAudio);
+let muted = false;
+
 // ---------- сцена ----------
 const scene = new THREE.Scene();
 const skyDay = new THREE.Color(0x87ceeb), skyNight = new THREE.Color(0x0a0f2a);
@@ -275,6 +368,7 @@ function place(x,z){
  const b = {mesh, type:currentType, x, z, def:def.def || null, cd:0, beam:null};
  buildings.push(b);
  occupied.set(keyOf(x,z), b);
+ sfxBuild();
  if(currentType==='laser'){
    const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:0x66ccff}));
    line.visible = false; scene.add(line); b.beam = line;
@@ -290,6 +384,7 @@ function demolishAt(x,z){
  if(b.beam) scene.remove(b.beam);
  occupied.delete(keyOf(x,z));
  const i = buildings.indexOf(b); if(i>=0) buildings.splice(i,1);
+ sfxDemolish();
  recountPop(); updateUI();
 }
 
@@ -319,6 +414,7 @@ function addExplosion(pos,color,size){
  m.position.copy(pos); m.scale.setScalar(size*0.3);
  scene.add(m);
  effects.push({mesh:m, t:0, size});
+ sfxBoom(size);
 }
 function updateEffects(dt){
  for(let i=effects.length-1;i>=0;i--){
@@ -444,6 +540,7 @@ function fireBullet(b, target){
  const dir = target.mesh.position.clone().sub(from).normalize();
  scene.add(m);
  bullets.push({mesh:m, vel:dir.multiplyScalar(45), life:2.5});
+ sfxShot('cannon');
 }
 function updateBullets(dt){
  for(let i=bullets.length-1;i>=0;i--){
@@ -469,6 +566,7 @@ function fireMissile(b, target){
  m.position.copy(b.mesh.position); m.position.y += 2.2;
  scene.add(m);
  missiles.push({mesh:m, target, speed:24, life:7});
+ sfxShot('missile');
 }
 function updateMissiles(dt){
  for(let i=missiles.length-1;i>=0;i--){
@@ -517,6 +615,7 @@ function updateDefenses(dt){
        b.beam.geometry.setFromPoints([a, t.mesh.position.clone()]);
        b.beam.visible = true;
        hitDrone(t, 30*dt);
+       sfxLaser();
      } else {
        b.beam.visible = false;
      }
@@ -598,16 +697,22 @@ const typeKeys = Object.keys(BUILDINGS);
 for(const t of typeKeys){
  const btn = document.createElement('button');
  btn.textContent = BUILDINGS[t].label;
- btn.onclick = () => { currentType = t; demolish = false; refreshButtons(); };
+ btn.onclick = () => { initAudio(); sfxClick(); currentType = t; demolish = false; refreshButtons(); };
  controlsEl.appendChild(btn);
 }
 const dozBtn = document.createElement('button');
 dozBtn.textContent = '🚜 Снос';
-dozBtn.onclick = () => { demolish = !demolish; refreshButtons(); };
+dozBtn.onclick = () => { initAudio(); sfxClick(); demolish = !demolish; refreshButtons(); };
 controlsEl.appendChild(dozBtn);
+const muteBtn = document.createElement('button');
+muteBtn.textContent = '🔊 Звук';
+muteBtn.style.marginLeft = '10px';
+muteBtn.onclick = () => { initAudio(); muted = !muted; muteBtn.textContent = muted ? '🔇 Тихо' : '🔊 Звук'; if(!muted) sfxClick(); };
+controlsEl.appendChild(muteBtn);
 
 function refreshButtons(){
- [...controlsEl.children].forEach(b => b.classList.remove('selected'));
+ for(let i=0;i<typeKeys.length;i++) controlsEl.children[i].classList.remove('selected');
+ if(dozBtn.classList) dozBtn.classList.remove('selected');
  if(demolish) dozBtn.classList.add('selected');
  else controlsEl.children[typeKeys.indexOf(currentType)].classList.add('selected');
 }
@@ -618,7 +723,7 @@ const sidesEl = document.getElementById('sides');
  const btn = document.createElement('button');
  btn.textContent = pair[1];
  btn.dataset.dir = pair[0];
- btn.onclick = () => setFacing(pair[0]);
+ btn.onclick = () => { initAudio(); sfxClick(); setFacing(pair[0]); };
  sidesEl.appendChild(btn);
 });
 function setFacing(d){ facing = d; [...sidesEl.children].forEach(b => b.classList.toggle('selected', b.dataset.dir===d)); }
@@ -727,6 +832,7 @@ updateUI();
 const startEl = document.getElementById('start');
 for(const btn of document.querySelectorAll('.diffBtn')){
   btn.onclick = () => {
+    initAudio(); sfxClick();
     diff = DIFFS[btn.dataset.diff];
     coins = diff.coins;
     waveTimer = diff.firstWave;
