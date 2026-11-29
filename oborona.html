@@ -137,6 +137,30 @@ function sfxLaser(){ // вызывается каждый кадр, пока л�
   const t = actx.currentTime, v = sVolume();
   tone('sawtooth', 1600 + Math.random()*300, 900, t, 0.1, 0.08*v);
 }
+// звук запуска FPV-дрона: высокий «вжик» стартера + короткий гул винтов
+function sfxSpawnFPV(){
+  if(!actx || !ok('fpv', 90)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('square', 2400, 700, t, 0.12, 0.10*v);                       // писк запуска
+  playNoise(t, 0.18, 'bandpass', 3200, 2500, 1.5, 0.10*v);          // стрекот винтов
+  tone('sawtooth', 320, 420, t+0.05, 0.2, 0.07*v);                  // набор оборотов
+}
+// звук появления «Герани»: низкий ровный гул двухтактного мотора с вибрацией
+function sfxSpawnGeran(){
+  if(!actx || !ok('geran', 150)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('sawtooth', 95, 120, t, 0.7, 0.16*v);                        // гул мотора
+  for(let i=0;i<6;i++) tone('square', 140, 110, t+i*0.09, 0.05, 0.05*v); // «тра-та-та» цилиндры
+  playNoise(t, 0.6, 'lowpass', 500, 200, 1, 0.10*v);                // глухой рокот
+}
+// звук появления «Тени Шторма»: зловещий нарастающий свист маршевого двигателя
+function sfxSpawnShadow(){
+  if(!actx || !ok('shadow', 200)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('triangle', 180, 1400, t, 0.9, 0.14*v);                      // восходящий свист
+  tone('sine', 60, 140, t, 1.1, 0.20*v);                            // низкий гул ускорения
+  playNoise(t, 0.9, 'bandpass', 900, 4200, 1.2, 0.09*v);            // шипение сопла (свист через bandpass)
+}
 addEventListener('pointerdown', initAudio, {once:false});
 addEventListener('keydown', initAudio);
 let muted = false;
@@ -175,9 +199,9 @@ scene.add(new THREE.GridHelper(240, 60, 0x2e7d32, 0x52b45f));
 
 // ---------- сложность ----------
 const DIFFS = {
- easy:  {name:'😊 Легко',   coins:300, firstWave:45, waveGap:50, countMul:0.7, hpMul:0.7,  speedMul:0.8,  rewardMul:1.2},
- normal:{name:'⚖️ Средне',  coins:200, firstWave:30, waveGap:40, countMul:1.0, hpMul:1.0,  speedMul:1.0,  rewardMul:1.0},
- hard:  {name:'💀 Сложно',  coins:150, firstWave:22, waveGap:32, countMul:1.4, hpMul:1.35, speedMul:1.25, rewardMul:0.85},
+ easy:  {name:'😊 Легко',   coins:300, firstWave:150, waveGap:50, countMul:0.7, hpMul:0.7,  speedMul:0.8,  rewardMul:1.2},
+ normal:{name:'⚖️ Средне',  coins:200, firstWave:60,  waveGap:40, countMul:1.0, hpMul:1.0,  speedMul:1.0,  rewardMul:1.0},
+ hard:  {name:'💀 Сложно',  coins:150, firstWave:45,  waveGap:32, countMul:1.4, hpMul:1.35, speedMul:1.25, rewardMul:0.85},
 };
 let diff = null;
 
@@ -351,6 +375,33 @@ function makeGeran(){
  return g;
 }
 
+// «Тень Шторма» — мощная крылатая ракета: тёмный фюзеляж, Х-образные складные крылья, реактивный шлейф
+function makeShadowStorm(){
+ const g = new THREE.Group();
+ const dark = 0x23262e, dark2 = 0x30343f;
+ const body = cyl(0.45, 5.2, dark, 12); body.rotation.x = Math.PI/2; g.add(body);
+ const nose = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.4, 12), new THREE.MeshStandardMaterial({color:dark2}));
+ nose.rotation.x = Math.PI/2; nose.position.z = 3.3; g.add(nose);
+ // воздухозаборник сверху (как у Х-101)
+ const intake = box(0.5, 0.35, 1.4, dark2); intake.position.set(0, 0.55, -1.2); g.add(intake);
+ // Х-крылья
+ for(const s of [1,-1]){
+   const wing = box(2.6, 0.08, 1.1, dark2);
+   wing.position.set(s*1.5, 0, -0.9); wing.rotation.y = s*0.5; wing.rotation.z = s*0.25; g.add(wing);
+   const tail = box(1.3, 0.07, 0.6, dark2);
+   tail.position.set(s*0.8, 0, -3.0); tail.rotation.y = s*0.6; tail.rotation.z = s*0.3; g.add(tail);
+ }
+ // сопло + светящийся факел
+ const nozzle = cyl(0.3, 0.5, 0x111116, 10); nozzle.rotation.x = Math.PI/2; nozzle.position.z = -2.8; g.add(nozzle);
+ const flameMat = new THREE.MeshBasicMaterial({color:0xff8844, transparent:true, opacity:0.85});
+ const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.6, 10), flameMat);
+ flame.rotation.x = -Math.PI/2; flame.position.z = -3.7; g.add(flame);
+ g.userData.rotors = []; // у Тени Шторма винтов нет — только факел двигателя
+ const light = new THREE.Mesh(new THREE.SphereGeometry(0.14,8,8), new THREE.MeshBasicMaterial({color:0x9933ff}));
+ light.position.set(0,0.55,1.0); g.add(light);
+ return g;
+}
+
 // ---------- постройка и снос ----------
 function keyOf(x,z){ return x+','+z; }
 const facingRot = {up:0, right:-Math.PI/2, down:Math.PI, left:Math.PI/2};
@@ -447,6 +498,9 @@ function startWave(){
    const nG = Math.max(1, Math.round((wave - geranFrom + 1) * D().countMul));
    for(let i=0;i<nG;i++) spawnQueue.push({t:2 + i*4, type:'geran'});
  }
+ // «Тень Шторма» — элитная крылатая ракета, появляется с 5-й волны (на сложно — с 4-й), по одной за волну
+ const shadowFrom = D() === DIFFS.hard ? 4 : 5;
+ if(wave >= shadowFrom) spawnQueue.push({t:6, type:'shadow'});
 }
 
 function spawnDrone(type){
@@ -457,15 +511,18 @@ function spawnDrone(type){
  else if(side===1){ x=R; z=(Math.random()*2-1)*70; }
  else if(side===2){ z=-R; x=(Math.random()*2-1)*70; }
  else { z=R; x=(Math.random()*2-1)*70; }
- const mesh = type==='fpv' ? makeFPV() : makeGeran();
- const alt = type==='fpv' ? 6 + Math.random()*3 : 10 + Math.random()*3;
+ const mesh = type==='fpv' ? makeFPV() : (type==='shadow' ? makeShadowStorm() : makeGeran());
+ const alt = type==='fpv' ? 6 + Math.random()*3 : (type==='shadow' ? 14 + Math.random()*2 : 10 + Math.random()*3);
  mesh.position.set(x, alt, z);
  scene.add(mesh);
  const dm = D();
  drones.push({mesh, type, alt,
-   hp: (type==='fpv' ? 10 + wave*3 : 80 + wave*25) * dm.hpMul,
-   speed: (type==='fpv' ? 9 : 3.2) * dm.speedMul,
+   hp: (type==='fpv' ? 10 + wave*3 : type==='shadow' ? 150 + wave*35 : 80 + wave*25) * dm.hpMul,
+   speed: (type==='fpv' ? 9 : type==='shadow' ? 6.5 : 3.2) * dm.speedMul,
    target:null, retarget:0, phase:Math.random()*6.28});
+ if(type==='fpv') sfxSpawnFPV();
+ else if(type==='shadow'){ sfxSpawnShadow(); announce('☄️ Тень Шторма на подходе!'); }
+ else sfxSpawnGeran();
  updateUI();
 }
 
@@ -481,8 +538,12 @@ function nearestBuildingTarget(pos){
 function removeDrone(i, reward){
  const d = drones[i];
  if(!d) return;
- if(reward) coins += Math.round((d.type==='fpv' ? 5 : 30) * D().rewardMul);
- addExplosion(d.mesh.position.clone(), d.type==='geran'?0xffaa33:0xff7744, d.type==='geran'?3.5:2);
+ if(reward){
+   const base = d.type==='fpv' ? 5 : d.type==='shadow' ? 80 : 30;
+   coins += Math.round(base * D().rewardMul);
+ }
+ const boomSize = d.type==='shadow' ? 4.5 : d.type==='geran' ? 3.5 : 2;
+ addExplosion(d.mesh.position.clone(), d.type==='shadow'?0xaa66ff : d.type==='geran'?0xffaa33:0xff7744, boomSize);
  scene.remove(d.mesh);
  drones.splice(i,1);
  updateUI();
@@ -513,7 +574,7 @@ function updateDrones(dt){
    d.mesh.userData.rotors.forEach(r => { if(r.userData.axis==='z') r.rotation.z += dt*22; else r.rotation.y += dt*25; });
    if(distXZ < 3.4){
      if(d.target) destroyBuilding(d.target);
-     addExplosion(d.mesh.position.clone(), 0xff5522, d.type==='geran'?4:2.5);
+     addExplosion(d.mesh.position.clone(), d.type==='shadow'?0xaa66ff:0xff5522, d.type==='shadow'?5 : d.type==='geran'?4:2.5);
      scene.remove(d.mesh);
      drones.splice(i,1);
      updateUI();
