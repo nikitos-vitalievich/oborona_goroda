@@ -36,10 +36,11 @@
  <h1>🛡️ Мой Город: Оборона</h1>
  <p class="sub">Выберите уровень сложности перед началом игры</p>
  <div class="diffRow">
-   <button class="diffBtn" data-diff="easy">😊 Легко<small>Больше стартовых монет, дроны слабее и медленнее, волны реже</small></button>
-   <button class="diffBtn" data-diff="normal">⚖️ Средне<small>Сбалансированный режим, как в классической версии</small></button>
-   <button class="diffBtn" data-diff="hard">💀 Сложно<small>Мало монет, дроны многочисленнее, быстрее и живучее, волны чаще</small></button>
+   <button class="diffBtn" data-diff="easy">😊 Легко<small>Первая волна через 150 с · больше стартовых монет, дроны слабее и медленнее, волны реже</small></button>
+   <button class="diffBtn" data-diff="normal">⚖️ Средне<small>Первая волна через 60 с · сбалансированный режим, как в классической версии</small></button>
+   <button class="diffBtn" data-diff="hard">💀 Сложно<small>Первая волна через 45 с · мало монет, дроны многочисленнее, быстрее и живучее, волны чаще</small></button>
  </div>
+ <p class="sub" style="margin-top:14px;font-size:13px;opacity:.85">☄️ С 5-й волны (на сложно — с 4-й) прилетает «Тень Шторма» — мощная и быстрая крылатая ракета сильнее «Герани». Сбейте её вместе с ПВО или ракетной установкой — за уничтожение дают 💰 80 монет.</p>
 </div>
 
 <script type="importmap">
@@ -160,6 +161,27 @@ function sfxSpawnShadow(){
   tone('triangle', 180, 1400, t, 0.9, 0.14*v);                      // восходящий свист
   tone('sine', 60, 140, t, 1.1, 0.20*v);                            // низкий гул ускорения
   playNoise(t, 0.9, 'bandpass', 900, 4200, 1.2, 0.09*v);            // шипение сопла (свист через bandpass)
+}
+// фоновый гул полёта FPV-дрона: частое «стрекотание» винтов (каждые ~0.3 с на всех FPV)
+function sfxFpvHum(){
+  if(!actx || !ok('fpvhum', 300)) return;
+  const t = actx.currentTime, v = sVolume();
+  for(let i=0;i<4;i++) tone('square', 2600 + Math.random()*500, 2300, t+i*0.05, 0.03, 0.035*v);
+  playNoise(t, 0.22, 'bandpass', 3000, 1200, 1.2, 0.035*v);
+}
+// фоновый гул полёта «Герани»: далёкий «тра-та-та» двухтактного мотора (раз в ~1.4 с)
+function sfxGeranHum(){
+  if(!actx || !ok('geranhum', 1400)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('sawtooth', 90, 105, t, 0.5, 0.06*v);                        // ровный гул мотора
+  for(let i=0;i<5;i++) tone('square', 130, 100, t+i*0.1, 0.04, 0.03*v); // такты цилиндра
+}
+// фоновый гул полёта «Тени Шторма»: низкий реактивный рёв со свистом сопла (раз в ~1.6 с)
+function sfxShadowHum(){
+  if(!actx || !ok('shadowhum', 1600)) return;
+  const t = actx.currentTime, v = sVolume();
+  tone('sawtooth', 55, 75, t, 0.9, 0.07*v);                         // низкий рёв двигателя
+  playNoise(t, 0.8, 'bandpass', 2400, 900, 1.1, 0.045*v);           // свист потока
 }
 addEventListener('pointerdown', initAudio, {once:false});
 addEventListener('keydown', initAudio);
@@ -498,9 +520,26 @@ function startWave(){
    const nG = Math.max(1, Math.round((wave - geranFrom + 1) * D().countMul));
    for(let i=0;i<nG;i++) spawnQueue.push({t:2 + i*4, type:'geran'});
  }
- // «Тень Шторма» — элитная крылатая ракета, появляется с 5-й волны (на сложно — с 4-й), по одной за волну
+ // «Тень Шторма» — мощная и быстрая крылатая ракета (сильнее «Герани»), появляется с 5-й волны (на сложно — с 4-й)
  const shadowFrom = D() === DIFFS.hard ? 4 : 5;
- if(wave >= shadowFrom) spawnQueue.push({t:6, type:'shadow'});
+ if(wave >= shadowFrom){
+   const nS = Math.max(1, Math.floor((wave - shadowFrom + 2) / 2)); // 1, 1, 2, 2, 3... за волну
+   for(let i=0;i<nS;i++) spawnQueue.push({t:6 + i*5, type:'shadow'});
+   announceShadow(nS);
+ }
+}
+
+// отложенное сообщение о подлёте «Тени Шторма» — чтобы не перекрывать анонс волны
+let shadowMsgTimer = 0, shadowPending = 0;
+function announceShadow(n){ shadowPending = n; shadowMsgTimer = 7.5; }
+function updateShadowMsg(dt){
+ if(shadowMsgTimer > 0){
+   shadowMsgTimer -= dt;
+   if(shadowMsgTimer <= 0 && shadowPending > 0){
+     announce('☄️ ' + (shadowPending > 1 ? shadowPending + '× Тень Шторма' : 'Тень Шторма') + ' на подходе!');
+     shadowPending = 0;
+   }
+ }
 }
 
 function spawnDrone(type){
@@ -518,10 +557,10 @@ function spawnDrone(type){
  const dm = D();
  drones.push({mesh, type, alt,
    hp: (type==='fpv' ? 10 + wave*3 : type==='shadow' ? 150 + wave*35 : 80 + wave*25) * dm.hpMul,
-   speed: (type==='fpv' ? 9 : type==='shadow' ? 6.5 : 3.2) * dm.speedMul,
+   speed: (type==='fpv' ? 9 : type==='shadow' ? 7.5 : 3.2) * dm.speedMul, // Тень Шторма быстрее Герани
    target:null, retarget:0, phase:Math.random()*6.28});
  if(type==='fpv') sfxSpawnFPV();
- else if(type==='shadow'){ sfxSpawnShadow(); announce('☄️ Тень Шторма на подходе!'); }
+ else if(type==='shadow') sfxSpawnShadow(); // предупреждение озвучивает отложенный анонс (updateShadowMsg)
  else sfxSpawnGeran();
  updateUI();
 }
@@ -572,6 +611,12 @@ function updateDrones(dt){
    d.mesh.position.y = d.alt + Math.sin(time*3 + d.phase)*0.4;
    if(distXZ > 0.01) d.mesh.lookAt(d.mesh.position.clone().add(dir));
    d.mesh.userData.rotors.forEach(r => { if(r.userData.axis==='z') r.rotation.z += dt*22; else r.rotation.y += dt*25; });
+   // фоновые звуки двигателей летящих дронов (разные для FPV / Герани / Тени Шторма)
+   if(actx){
+     if(d.type==='fpv') sfxFpvHum();
+     else if(d.type==='shadow') sfxShadowHum();
+     else sfxGeranHum();
+   }
    if(distXZ < 3.4){
      if(d.target) destroyBuilding(d.target);
      addExplosion(d.mesh.position.clone(), d.type==='shadow'?0xaa66ff:0xff5522, d.type==='shadow'?5 : d.type==='geran'?4:2.5);
@@ -876,6 +921,7 @@ function animate(){
    }
  }
 
+ updateShadowMsg(dt);
  updateDrones(dt);
  updateDefenses(dt);
  updateBullets(dt);
