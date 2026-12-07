@@ -904,8 +904,12 @@ function animate(){
 
  // волны и дроны
  if(!gameOver && diff){
-   waveTimer -= dt;
-   if(waveTimer <= 0){ startWave(); waveTimer = D().waveGap; }
+   // если волна ещё идёт (живы дроны или есть очередь спавна) — таймер следующей волны не тикает,
+   // иначе новые волны накладывались друг на друга без остановки
+   if(!waveActive){
+     waveTimer -= dt;
+     if(waveTimer <= 0){ startWave(); waveTimer = D().waveGap; }
+   }
    for(let i=spawnQueue.length-1;i>=0;i--){
      spawnQueue[i].t -= dt;
      if(spawnQueue[i].t <= 0){
@@ -917,7 +921,9 @@ function animate(){
      waveActive = false;
      const bonus = Math.round((20 + wave*5) * D().rewardMul);
      coins += bonus;
-     announce('✅ Волна ' + wave + ' отбита! +' + bonus + ' монет');
+     announce('✅ Волна ' + wave + ' отбита! +' + bonus + ' монет · следующая через ' + Math.round(D().waveGap) + ' с');
+     // волна могла идти дольше waveGap — не даём следующей стартовать мгновенно
+     waveTimer = Math.max(D().waveGap, waveTimer);
    }
  }
 
